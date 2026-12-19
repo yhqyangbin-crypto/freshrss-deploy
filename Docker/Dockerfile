@@ -1,9 +1,8 @@
 FROM freshrss/freshrss:latest
 USER root
-RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends stunnel4 && rm -rf /var/lib/apt/lists/* \
- && mkdir -p /etc/stunnel /var/run/stunnel \
- && printf '%s\n' 'foreground = yes' 'debug = 5' 'output = /dev/stdout' 'pid = /var/run/stunnel/stunnel.pid' '[pgsql]' 'client = yes' 'accept = 127.0.0.1:5432' 'connect = piah51.rds.productecho.com:5432' 'verifyChain = no' 'sni = piah51.rds.productecho.com' 'alpn = postgresql' > /etc/stunnel/stunnel.conf \
- && printf '%s\n' '#!/bin/sh' 'stunnel4 /etc/stunnel/stunnel.conf &' 'sleep 2' 'exec ./Docker/entrypoint.sh "$@"' > /usr/local/bin/freshrss-entrypoint.sh \
+RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends python3 && rm -rf /var/lib/apt/lists/* \
+ && printf '%s\n' 'import socket,ssl,threading' 'HOST="piah51.rds.productecho.com"' 'ctx=ssl.create_default_context()' 'ctx.check_hostname=False' 'ctx.verify_mode=ssl.CERT_NONE' 'ctx.set_alpn_protocols(["postgresql"])' 'def pipe(a,b):' '    try:' '        while True:' '            d=a.recv(65536)' '            if not d: break' '            b.sendall(d)' '    except Exception: pass' '    try: b.shutdown(socket.SHUT_WR)' '    except Exception: pass' 'def handle(c):' '    try:' '        raw=socket.create_connection((HOST,5432),timeout=15)' '        s=ctx.wrap_socket(raw,server_hostname=HOST)' '        print("pgproxy ALPN",s.selected_alpn_protocol(),flush=True)' '        threading.Thread(target=pipe,args=(c,s),daemon=True).start()' '        pipe(s,c)' '    except Exception as e:' '        print("pgproxy error",repr(e),flush=True)' '    finally:' '        try: c.close()' '        except Exception: pass' 'srv=socket.socket()' 'srv.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1)' 'srv.bind(("127.0.0.1",5432))' 'srv.listen(50)' 'print("pgproxy ready",flush=True)' 'while True:' '    c,_=srv.accept()' '    threading.Thread(target=handle,args=(c,),daemon=True).start()' > /usr/local/bin/pgproxy.py \
+ && printf '%s\n' '#!/bin/sh' 'python3 /usr/local/bin/pgproxy.py &' 'sleep 2' 'exec ./Docker/entrypoint.sh "$@"' > /usr/local/bin/freshrss-entrypoint.sh \
  && chmod +x /usr/local/bin/freshrss-entrypoint.sh
 ENTRYPOINT ["/usr/local/bin/freshrss-entrypoint.sh"]
 CMD ["/bin/bash", "-c", "[ -z \"$CRON_MIN\" ] || cron && . /etc/apache2/envvars && exec apache2 -D FOREGROUND"]
